@@ -109,3 +109,48 @@ ALBUM_NAMES: list[str] = list(ALBUMS.keys())
 bot = telebot.TeleBot(TOKEN)
 # Состояние ожидания оценки: {user_id: {"album": ..., "song": ...}}
 pending_ratings: dict[int, dict[str, str]] = {}
+
+def load_data() -> dict[str, Any]:
+    """Загружает оценки и настройки пользователей из JSON."""
+    if not os.path.exists(DATA_FILE):
+        return {}
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_data(data: dict[str, Any]) -> None:
+    """Сохраняет оценки и настройки пользователей в JSON."""
+    with open(DATA_FILE, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False, indent=2)
+
+
+def get_user_store(user_id: int) -> dict[str, Any]:
+    """Возвращает профиль пользователя с оценками и настройками."""
+    all_data = load_data()
+    key = str(user_id)
+    if key not in all_data:
+        all_data[key] = {"ratings": {}, "tier_title": "SOAD Tier List"}
+        save_data(all_data)
+    return all_data[key]
+
+
+def set_song_rating(user_id: int, song: str, album: str, score: int) -> None:
+    """Сохраняет оценку песни (0-10) и её альбом для пользователя."""
+    all_data = load_data()
+    key = str(user_id)
+    if key not in all_data:
+        all_data[key] = {"ratings": {}, "tier_title": "SOAD Tier List"}
+    all_data[key]["ratings"][song] = {"score": score, "album": album}
+    save_data(all_data)
+
+
+def find_song_album(song_name: str) -> str:
+    """Находит альбом песни по локальному словарю дискографии."""
+    for album_name, tracks in ALBUMS.items():
+        if song_name in tracks:
+            return album_name
+    return "System of a Down"
