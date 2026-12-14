@@ -377,3 +377,97 @@ def build_tier_image(ratings: dict[str, Any], title: str, out_path: str = TIER_I
 
     img.save(out_path)
     return out_path
+def main_menu() -> types.ReplyKeyboardMarkup:
+    """Главное меню бота."""
+    kb = types.ReplyKeyboardMarkup(resize_keyboard=True)
+    kb.row("💿 Альбомы и синглы SOAD", "📊 Мои оценки")
+    kb.row("🖼 Собрать тир-лист", "⚙️ Настройки")
+    return kb
+
+
+@bot.message_handler(commands=["start", "help"])
+def start_cmd(message: telebot.types.Message) -> None:
+    """Стартовое сообщение."""
+    get_user_store(message.from_user.id)
+    text = (
+        "Привет! Выбирай любой альбом System of a Down, слушай отрывок трека,"
+        "ставь оценку от *0 до 10* и собирай *тир-лист с обложками*."
+    )
+    bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=main_menu())
+
+
+@bot.message_handler(func=lambda m: m.text == "💿 Альбомы и синглы SOAD")
+def albums_cmd(message: telebot.types.Message) -> None:
+    """Показывает список всех альбомов и синглов."""
+    markup = types.InlineKeyboardMarkup()
+    for idx, album in enumerate(ALBUM_NAMES):
+        markup.add(types.InlineKeyboardButton(text=album, callback_data=f"a|{idx}"))
+    bot.send_message(message.chat.id, "Выбери альбом или раздел:", reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("a|"))
+def album_songs_cb(call: telebot.types.CallbackQuery) -> None:
+    """Показывает песни выбранного альбома с текущими оценками."""
+    try:
+        alb_idx = int(call.data.split("|", 1)[1])
+        album = ALBUM_NAMES[alb_idx]
+    except (ValueError, IndexError):
+        bot.answer_callback_query(call.id, "Некорректный выбор альбома.")
+        return
+
+    songs = ALBUMS.get(album, [])
+    ratings: dict[str, Any] = get_user_store(call.from_user.id).get("ratings", {})
+
+    markup = types.InlineKeyboardMarkup()
+    for song_idx, song in enumerate(songs):
+        if song in ratings:
+            score, _ = normalize_rating_entry(song, ratings[song])
+            mark = f" [{score}/10]"
+        else:
+            mark = ""
+        markup.add(types.InlineKeyboardButton(text=f"{song}{mark}", callback_data=f"t|{alb_idx}|{song_idx}"))
+
+    bot.answer_callback_query(call.id)
+    bot.send_message(call.message.chat.id, f"*{album}* — выбери песню:", parse_mode="Markdown", reply_markup=markup)
+
+
+@bot.callback_query_handler(func=lambda c: c.data.startswith("t|"))
+def track_detail_cb(call: telebot.types.CallbackQuery) -> None:
+    """Отправляет превью трека из API и запрашивает оценку 0..10."""
+    try:
+        _, alb_raw, song_raw = call.data.split("|", 2)
+        alb_idx = int(alb_raw)
+        song_idx = int(song_raw)
+        album = ALBUM_NAMES[alb_idx]
+        song = ALBUMS[album][song_idx]
+    except (ValueError, IndexError):
+        bot.answer_callback_query(call.id, "Некорректный выбор трека.")
+        return
+
+    bot.answer_callback_query(call.id, "Загружаю трек...")
+
+    preview_url = ""
+    try:
+        info = fetch_track_info(song, album)
+        preview_url = info.get("preview_url", "")
+    except RuntimeError as exc:
+        bot.send_message(call.message.chat.id, f"⚠️ {exc}")
+
+    caption = f"🎸 *{song}*\nРаздел: _{album}_\nПоставь оценку от *0* до *10*:"
+    if preview_url:
+        try:
+            audio_bytes = requests.get(preview_url, timeout=10).content
+            bot.send_audio(
+                call.message.chat.id,
+                audio_bytes,
+                title=song,
+                performer="System of a Down",
+                caption=caption,
+                parse_mode="Markdown",
+            )
+        except Exception:
+            bot.send_message(call.message.chat.id, f"{caption}\n🎧 Превью: {preview_url}", parse_mode="Markdown")
+    else:
+        bot.send_message(call.message.chat.id, f"{caption}\n_(Превью для этого трека API не вернуло)_", parse_mode="Markdown")
+
+    pending_ratings[call.from_user.id] = {"album": album, "song": song}
