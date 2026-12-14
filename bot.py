@@ -391,7 +391,7 @@ def start_cmd(message: telebot.types.Message) -> None:
     get_user_store(message.from_user.id)
     text = (
         "Привет! Выбирай любой альбом System of a Down, слушай отрывок трека,"
-        "ставь оценку от *0 до 10* и собирай *тир-лист с обложками*."
+        " ставь оценку от *0 до 10* и собирай *тир-лист*."
     )
     bot.send_message(message.chat.id, text, parse_mode="Markdown", reply_markup=main_menu())
 
@@ -471,3 +471,107 @@ def track_detail_cb(call: telebot.types.CallbackQuery) -> None:
         bot.send_message(call.message.chat.id, f"{caption}\n_(Превью для этого трека API не вернуло)_", parse_mode="Markdown")
 
     pending_ratings[call.from_user.id] = {"album": album, "song": song}
+
+@bot.message_handler(func=lambda m: m.from_user.id in pending_ratings)
+def receive_rating(message: telebot.types.Message) -> None:
+    """Обрабатывает ввод оценки от 0 до 10."""
+    raw = (message.text or "").strip().replace(",", ".")
+    try:
+        score = int(float(raw))
+        if not (0 <= score <= 10):
+            raise ValueError()
+    except ValueError:
+        bot.send_message(message.chat.id, "❌ Введи целое число от *0* до *10*.", parse_mode="Markdown")
+        return
+
+    target = pending_ratings.pop(message.from_user.id)
+    song = target["song"]
+    album = target["album"]
+    set_song_rating(message.from_user.id, song, album, score)
+    bot.send_message(
+        message.chat.id,
+        f"✅ Оценка для *{song}*: *{score}/10* (тир *{score_to_tier(score)}*).",
+        parse_mode="Markdown",
+    )
+
+
+@bot.message_handler(func=lambda m: m.text == "📊 Мои оценки")
+def my_ratings_cmd(message: telebot.types.Message) -> None:
+    """Показывает список всех оценённых песен."""
+    ratings: dict[str, Any] = get_user_store(message.from_user.id).get("ratings", {})
+    if not ratings:
+        bot.send_message(
+            message.chat.id,
+            "Ты ещё не оценила ни одной песни. Зайди в *💿 Альбомы и синглы SOAD*.",
+            parse_mode="Markdown",
+        )
+        return
+
+    lines = ["📊 *Твои оценки:*"]
+    for idx, (song, raw_entry) in enumerate(ratings.items(), start=1):
+        score, album = normalize_rating_entry(song, raw_entry)
+        lines.append(f"{idx}. {song} ({album}) — *{score}/10* (тир {score_to_tier(score)})")
+    bot.send_message(message.chat.id, "\n".join(lines), parse_mode="Markdown")
+
+
+@bot.message_handler(func=lambda m: m.text == "🖼 Собрать тир-лист")
+def tierlist_cmd(message: telebot.types.Message) -> None:
+    """Генерирует и отправляет картинку тир-листа с обложками."""
+    store = get_user_store(message.from_user.id)
+    ratings: dict[str, Any] = store.get("ratings", {})
+    if not ratings:
+        bot.send_message(
+            message.chat.id,
+            "Сначала оцени хотя бы пару песен в разделе *💿 Альбомы и синглы SOAD*.",
+            parse_mode="Markdown",
+        )
+        return
+
+    bot.send_message(message.chat.id, "⏳ Собираю тир-лист с обложками альбомов...")
+    title = str(store.get("tier_title", "SOAD Tier List"))
+    try:
+        img_path = build_tier_image(ratings, title)
+        with open(img_path, "rb") as photo:
+            bot.send_photo(message.chat.id, photo, caption="Твой тир-лист готов!")
+    except Exception as exc:
+        bot.send_message(message.chat.id, f"⚠️ Не удалось собрать картинку тир-листа: {exc}")
+
+
+@bot.message_handler(func=lambda m: m.text == "⚙️ Настройки")
+def settings_cmd(message: telebot.types.Message) -> None:
+    """Показывает настройки и команду смены заголовка тир-листа."""
+    store = get_user_store(message.from_user.id)
+    title = store.get("tier_title", "SOAD Tier List")
+    count = len(store.get("ratings", {}))
+    text = (
+        f"⚙️ *Настройки:*\n"
+        f"• Заголовок тир-листа: *{title}*\n"
+        f"• Оценённых песен: *{count}*\n\n"
+        "Поменять заголовок: `/set_title Мой топ SOAD`"
+    )
+    bot.send_message(message.chat.id, text, parse_mode="Markdown")
+
+
+@bot.message_handler(commands=["set_title"])
+def set_title_cmd(message: telebot.types.Message) -> None:
+    """Сохраняет заголовок тир-листа."""
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        bot.send_message(message.chat.id, "Пример: `/set_title Мои любимые треки`", parse_mode="Markdown")
+        return
+
+    all_data = load_data()
+    key = str(message.from_user.id)
+    if key not in all_data:
+        all_data[key] = {"ratings": {}, "tier_title": "SOAD Tier List"}
+    all_data[key]["tier_title"] = parts[1].strip()[:40]
+    save_data(all_data)
+    bot.send_message(message.chat.id, "✅ Заголовок тир-листа обновлён.")
+
+
+if __name__ == "__main__":
+    if not TOKEN.strip():
+        print("Укажи токен бота.")
+    else:
+        print("Бот запущен...")
+        bot.infinity_polling(skip_pending=True)
