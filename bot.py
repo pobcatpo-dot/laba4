@@ -8,7 +8,7 @@ import requests
 import telebot
 from telebot import types
 
-TOKEN = os.getenv("BOT_TOKEN", "9166460418:AAH2VhkacHTYlliuZLfe497ySFaRgaQggw4")
+TOKEN = os.getenv("BOT_TOKEN", "-")
 DATA_FILE = "ratings_data.json"
 TIER_IMAGE = "tierlist.png"
 COVERS_DIR = "covers"
